@@ -1,0 +1,399 @@
+openapi: 3.2.0
+info:
+  title: Здоровье+ Mobile API — Appointments
+  version: 1.0.0
+  summary: Фрагмент API мобильного приложения «Здоровье+» — записи пациента к врачу
+  description: |
+    Endpoint для получения пациентом списка своих записей к врачу.
+    Пациент определяется по access-токену (claim `sub` → patientId), поэтому
+    идентификатор пациента не передаётся в запросе: получить чужие записи невозможно.
+  contact:
+    name: Команда мобильного API «Здоровье+»
+    email: mobile-api@zdorovie-plus.example
+servers:
+  - url: https://api.zdorovie-plus.example/api/v1
+    description: Production
+  - url: https://api.stage.zdorovie-plus.example/api/v1
+    description: Staging
+
+tags:
+  - name: Appointments
+    description: Записи пациента к врачу
+
+security:
+  - bearerAuth: []
+
+paths:
+  /appointments:
+    get:
+      tags: [Appointments]
+      operationId: listMyAppointments
+      summary: Список записей текущего пациента
+      description: |
+        Возвращает записи пациента, отсортированные по времени приёма
+        (для `upcoming` — по возрастанию, для `past` — по убыванию).
+        Поддерживает фильтрацию по статусу и периоду, а также пагинацию limit/offset.
+      security:
+        - bearerAuth: [appointments:read]
+      parameters:
+        - name: status
+          in: query
+          required: false
+          description: |
+            Фильтр по статусу записи:
+            `upcoming` — предстоящие (подтверждённые и ожидающие оплаты, дата приёма в будущем);
+            `past` — прошедшие; `cancelled` — отменённые; `all` — все.
+          schema:
+            type: string
+            enum: [upcoming, past, cancelled, all]
+            default: upcoming
+        - name: dateFrom
+          in: query
+          required: false
+          description: Начало периода (включительно), ISO 8601 дата
+          schema:
+            type: string
+            format: date
+          example: "2026-12-01"
+        - name: dateTo
+          in: query
+          required: false
+          description: Конец периода (включительно), ISO 8601 дата
+          schema:
+            type: string
+            format: date
+          example: "2026-12-31"
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Offset'
+        - $ref: '#/components/parameters/RequestId'
+      responses:
+        '200':
+          description: Список записей пациента
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/X-Request-Id'
+            X-RateLimit-Remaining:
+              description: Сколько запросов осталось в текущем окне
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AppointmentListResponse'
+              examples:
+                upcoming:
+                  summary: Две предстоящие записи
+                  value:
+                    data:
+                      - id: "b7f1c2a4-5d6e-4f80-9a1b-2c3d4e5f6a7b"
+                        status: CONFIRMED
+                        startAt: "2026-12-18T10:30:00+03:00"
+                        endAt: "2026-12-18T11:00:00+03:00"
+                        doctor:
+                          id: "doc-1042"
+                          fullName: "Иванова Мария Сергеевна"
+                          specialty: "Терапевт"
+                        clinic:
+                          id: "msk-03"
+                          name: "Здоровье+ на Таганской"
+                          address: "Москва, ул. Марксистская, 3"
+                          city: "Москва"
+                        service:
+                          code: "CONS-THER-01"
+                          name: "Первичная консультация терапевта"
+                        labReservation:
+                          id: "lab-55821"
+                          startAt: "2026-12-18T09:45:00+03:00"
+                          tests: ["Общий анализ крови", "Биохимия: глюкоза"]
+                        payment:
+                          type: CARD
+                          status: PAID
+                          amount: 3500.00
+                          currency: RUB
+                        canCancel: true
+                        createdAt: "2026-12-14T19:02:11+03:00"
+                      - id: "0c9e8d7f-6a5b-4c3d-8e2f-1a0b9c8d7e6f"
+                        status: PENDING_PAYMENT
+                        startAt: "2026-12-22T17:00:00+03:00"
+                        endAt: "2026-12-22T17:30:00+03:00"
+                        doctor:
+                          id: "doc-2077"
+                          fullName: "Петров Алексей Игоревич"
+                          specialty: "Кардиолог"
+                        clinic:
+                          id: "msk-01"
+                          name: "Здоровье+ на Арбате"
+                          address: "Москва, ул. Арбат, 10"
+                          city: "Москва"
+                        service:
+                          code: "CONS-CARD-01"
+                          name: "Консультация кардиолога"
+                        labReservation: null
+                        payment:
+                          type: DMS
+                          status: COVERED_BY_POLICY
+                          amount: 0
+                          currency: RUB
+                        canCancel: true
+                        createdAt: "2026-12-14T19:10:45+03:00"
+                    pagination:
+                      limit: 20
+                      offset: 0
+                      total: 2
+                      hasMore: false
+                empty:
+                  summary: Предстоящих записей нет
+                  value:
+                    data: []
+                    pagination:
+                      limit: 20
+                      offset: 0
+                      total: 0
+                      hasMore: false
+        '401':
+          description: Отсутствует, просрочен или недействителен access-токен
+          headers:
+            WWW-Authenticate:
+              description: Схема и причина отказа (RFC 6750)
+              schema:
+                type: string
+              example: 'Bearer error="invalid_token", error_description="The access token expired"'
+            X-Request-Id:
+              $ref: '#/components/headers/X-Request-Id'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                tokenExpired:
+                  summary: Истёк срок действия токена
+                  value:
+                    type: "https://api.zdorovie-plus.example/problems/unauthorized"
+                    title: "Unauthorized"
+                    status: 401
+                    detail: "Срок действия access-токена истёк. Обновите токен с помощью refresh-токена."
+                    code: "TOKEN_EXPIRED"
+                    requestId: "8d3f2a1e-7b6c-4d5e-9f0a-1b2c3d4e5f60"
+                missingToken:
+                  summary: Токен не передан
+                  value:
+                    type: "https://api.zdorovie-plus.example/problems/unauthorized"
+                    title: "Unauthorized"
+                    status: 401
+                    detail: "Заголовок Authorization отсутствует."
+                    code: "TOKEN_MISSING"
+                    requestId: "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d"
+        '500':
+          description: Внутренняя ошибка сервера. Детали не раскрываются клиенту, доступны по requestId в системе трассировки.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/X-Request-Id'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                internal:
+                  summary: Непредвиденная ошибка
+                  value:
+                    type: "https://api.zdorovie-plus.example/problems/internal-error"
+                    title: "Internal Server Error"
+                    status: 500
+                    detail: "Не удалось получить список записей. Попробуйте позже."
+                    code: "INTERNAL_ERROR"
+                    requestId: "f0e1d2c3-b4a5-4968-8776-5a4b3c2d1e0f"
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: |
+        Access-токен (JWT, RS256), выданный Identity Provider «Здоровье+» по OAuth 2.0
+        Authorization Code + PKCE. Передаётся в заголовке `Authorization: Bearer <token>`.
+        Срок жизни — 15 минут. Требуемый scope: `appointments:read`.
+
+  parameters:
+    Limit:
+      name: limit
+      in: query
+      required: false
+      description: Количество элементов на странице (1–100)
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 20
+    Offset:
+      name: offset
+      in: query
+      required: false
+      description: Смещение от начала выборки (количество пропускаемых элементов)
+      schema:
+        type: integer
+        minimum: 0
+        default: 0
+    RequestId:
+      name: X-Request-Id
+      in: header
+      required: false
+      description: Идентификатор запроса для сквозной трассировки (UUID). Генерируется шлюзом, если не передан.
+      schema:
+        type: string
+        format: uuid
+
+  headers:
+    X-Request-Id:
+      description: Идентификатор запроса (совпадает с traceId в системе наблюдаемости)
+      schema:
+        type: string
+        format: uuid
+
+  schemas:
+    AppointmentListResponse:
+      type: object
+      required: [data, pagination]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Appointment'
+        pagination:
+          $ref: '#/components/schemas/Pagination'
+
+    Appointment:
+      type: object
+      required: [id, status, startAt, endAt, doctor, clinic, service, payment, canCancel]
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: Идентификатор записи (bookingId)
+        status:
+          type: string
+          enum: [PENDING_PAYMENT, CONFIRMED, COMPLETED, CANCELLED, NO_SHOW]
+        startAt:
+          type: string
+          format: date-time
+        endAt:
+          type: string
+          format: date-time
+        doctor:
+          $ref: '#/components/schemas/DoctorShort'
+        clinic:
+          $ref: '#/components/schemas/ClinicShort'
+        service:
+          type: object
+          required: [code, name]
+          properties:
+            code:
+              type: string
+            name:
+              type: string
+        labReservation:
+          description: Бронь забора биоматериала, если она оформлена вместе с записью
+          oneOf:
+            - $ref: '#/components/schemas/LabReservation'
+            - type: 'null'
+        payment:
+          $ref: '#/components/schemas/PaymentInfo'
+        canCancel:
+          type: boolean
+          description: Можно ли отменить запись из приложения (с учётом правил отмены)
+        createdAt:
+          type: string
+          format: date-time
+
+    DoctorShort:
+      type: object
+      required: [id, fullName, specialty]
+      properties:
+        id:
+          type: string
+        fullName:
+          type: string
+        specialty:
+          type: string
+
+    ClinicShort:
+      type: object
+      required: [id, name, city]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        address:
+          type: string
+        city:
+          type: string
+          enum: [Москва, Санкт-Петербург, Екатеринбург, Новосибирск]
+
+    LabReservation:
+      type: object
+      required: [id, startAt]
+      properties:
+        id:
+          type: string
+        startAt:
+          type: string
+          format: date-time
+        tests:
+          type: array
+          items:
+            type: string
+
+    PaymentInfo:
+      type: object
+      required: [type, status]
+      properties:
+        type:
+          type: string
+          enum: [CARD, DMS, ON_SITE]
+        status:
+          type: string
+          enum: [PENDING, PAID, COVERED_BY_POLICY, REFUNDED, NOT_REQUIRED]
+        amount:
+          type: number
+          format: decimal
+          minimum: 0
+        currency:
+          type: string
+          default: RUB
+
+    Pagination:
+      type: object
+      required: [limit, offset, total, hasMore]
+      properties:
+        limit:
+          type: integer
+        offset:
+          type: integer
+        total:
+          type: integer
+          description: Общее количество записей, удовлетворяющих фильтру
+        hasMore:
+          type: boolean
+          description: Есть ли следующая страница (offset + limit < total)
+
+    Problem:
+      type: object
+      description: Описание ошибки в формате RFC 9457 (Problem Details for HTTP APIs)
+      required: [type, title, status]
+      properties:
+        type:
+          type: string
+          format: uri
+        title:
+          type: string
+        status:
+          type: integer
+        detail:
+          type: string
+        code:
+          type: string
+          description: Машиночитаемый код ошибки для клиента
+        requestId:
+          type: string
+          format: uuid
